@@ -40,7 +40,7 @@ report_on Name [B|Bs] Rs :-
   std.forall [B|Bs] is_backend, report [B|Bs] [] Rs 0 N, std.length Rs M, summary Name [B|Bs] N M.
 
 pred is_backend i:string.
-is_backend B :- std.once (backend B _ ; std.fatal-error {calc (B ^ ": not a backend (cut, part)")}).
+is_backend B :- must (backend B _) {msg B "not a backend (cut, part)"}.
 
 pred summary i:string, i:list string, i:int, i:int.  % N of the M rules do not check
 summary Name Bs 0 M :-

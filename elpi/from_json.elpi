@@ -59,35 +59,29 @@ section File Ss P B :-
 % -- signature
 % The sorts of sorts.json, in its order, which is the order of their
 % declaration (that is the order of the binders of a layer): the workbench
-% writes a sort after the ones it depends on. Each has its dependencies (key,
-% sort) in the order of their keys, as elpi-json sorts them: the arguments of
-% a sort are in this order (see elab)
+% writes a sort after the ones it depends on. Each has its position, and its
+% dependencies (key, sort) in the order of their keys, as elpi-json sorts
+% them: the arguments of a sort are in this order (see elab)
 kind sortdecl type.
-type sortdecl string -> list (pair string string) -> sortdecl.
+type sortdecl string -> int -> list (pair string string) -> sortdecl.
 pred signature o:list sortdecl.
 
 pred decode_sorts i:string, i:list string, i:list json, o:list sortdecl.   % after the sorts Done
 decode_sorts _ _ [] [].
-decode_sorts F Done [J|Js] [sortdecl N KDs|Sig] :-
+decode_sorts F Done [J|Js] [sortdecl N I KDs|Sig] :-
   must (json.lookup J "name" (json.string N), json.lookup J "deps" (json.assoc KJs), std.map KJs dep KDs)
     {msg F "sorts.json: a sort without a name or deps"},
   must (std.forall KDs (kd\ sigma S\ snd kd S, std.mem! Done S))
     {msg F {calc ("sorts.json: " ^ N ^ " depends on a sort not declared before it")}},
-  decode_sorts F [N|Done] Js Sig.
+  std.length Done I, decode_sorts F [N|Done] Js Sig.
 
-pred dep i:pair string json, o:pair string string.
+pred dep i:pair string json, o:pair string string.  % a key and its string
 dep (pr K (json.string S)) (pr K S).
 
-sort N Ds :- signature L, std.mem L (sortdecl N KDs), std.map KDs snd Ds.
+pred declared i:string, o:int, o:list (pair string string).   % a sort: its position and dependencies
+declared N I KDs :- signature L, std.mem L (sortdecl N I KDs).
 
-pred sort_keys i:string, o:list string.
-sort_keys N Ks :- signature L, std.mem L (sortdecl N KDs), std.map KDs fst Ks.
-
-pred rank i:string, o:int.                   % the position of a sort
-rank N I :- signature L, rank_aux L N 0 I.
-pred rank_aux i:list sortdecl, i:string, i:int, o:int.
-rank_aux [sortdecl N _|_] N I I.
-rank_aux [sortdecl M _|L] N I J :- not (M = N), I1 is I + 1, rank_aux L N I1 J.
+sort N Ds :- declared N _ KDs, std.map KDs snd Ds.
 
 % -- drawings, as the JSON file has them
 kind layer, art, drawing type.
@@ -105,7 +99,7 @@ decode J (drawing N R Ls As P) :-
      json.lookup J "layers" (json.list JLs), std.map JLs decode_layer Ls,
      json.lookup J "artefacts" (json.list JAs), std.map JAs decode_art As)
     {msg N "not a drawing of the workbench"},
-  decode_proof J P.
+  std.once (json.lookup J "rocqProof" (json.string P) ; P = "").
 
 pred decode_layer i:json, o:layer.
 decode_layer J (layer I P) :-
@@ -119,14 +113,7 @@ pred decode_art i:json, o:art.
 decode_art J (art I S L Ds) :-
   json.lookup J "id" (json.string I), json.lookup J "sortName" (json.string S),
   json.lookup J "layerId" (json.string L),
-  json.lookup J "dependencies" (json.assoc KVs), std.map KVs decode_dep Ds.
-
-pred decode_dep i:pair string json, o:pair string string.
-decode_dep (pr K (json.string V)) (pr K V).
-
-pred decode_proof i:json, o:string.
-decode_proof J P  :- json.lookup J "rocqProof" (json.string P).
-decode_proof J "" :- not (json.lookup J "rocqProof" _).
+  json.lookup J "dependencies" (json.assoc KVs), std.map KVs dep Ds.
 
 % -- rows: a rule with a proof is a theorem, one without is an axiom. Why a
 % drawing is not a rule, or why its proof cannot be read, is the first of the
@@ -139,7 +126,7 @@ rule_row (drawing N _ Ls As P) (pr N R) :-
   tokens P Ts, rule_name N Ts I, holds I F Ts R)).
 
 pred unknown_sort i:art, o:string.
-unknown_sort (art _ S _ _) S :- not (S = "Equality"), not (sort_keys S _).
+unknown_sort (art _ S _ _) S :- not (S = "Equality"), not (declared S _ _).
 pred not_in_signature i:list string, o:string.
 not_in_signature [] "".
 not_in_signature [S|_] M :- M is "the sort " ^ S ^ " is not in the signature".
@@ -183,6 +170,52 @@ pred ident_x i:string, o:string.
 ident_x S I :- rex.match "^[0-9_]" S, I is "x" ^ S.
 ident_x S S :- not (rex.match "^[0-9_]" S).
 
+% -- statements, by names: those of the drawings (the ids of their
+% artefacts) and those of the Rocq scripts. A binder binds a name to a sort
+% applied to names, or to an equation between names
+kind quant, rfm, rty type.
+type q.all, q.ex quant.
+type r.q quant -> string -> rty -> rfm -> rfm.
+type r.imp rfm -> rfm -> rfm.
+type r.tt rfm.
+type r.s string -> list string -> rty.
+type r.eq string -> string -> rty.
+typeabbrev binder (pair string rty).
+
+pred wrap i:quant, i:list binder, i:rfm, o:rfm.
+wrap _ [] F F.
+wrap Q [pr N T|Bs] G (r.q Q N T F) :- wrap Q Bs G F.
+
+% [elab E S F] F is the statement S, its names being bound in E (innermost
+% first). When F is given, the arguments of a sort may come in any order: in
+% the statement of a drawing they are in the order of their keys, in Rocq in
+% that of the workbench, which the archive does not keep (a JSON object has no
+% order). Proofs do not depend on it: their terms have names, not types
+pred elab i:env, i:rfm, o:fm.
+elab E (r.q Q N T F) G :-
+  quant Q T1 F1 G, elab_ty E T T1, pi x\ sigma E1\ name_bind N T x E E1, elab E1 F (F1 x).
+elab E (r.imp A B) (imp A1 B1) :- elab E A A1, elab E B B1.
+elab _ r.tt tt.
+
+pred quant i:quant, o:ty, o:(tm -> fm), o:fm.
+quant q.all T F (all T F).
+quant q.ex T F (ex T F).
+
+pred elab_ty i:env, i:rty, o:ty.
+elab_ty E (r.s N Ns) (s N Xs) :- std.map Ns (n\ x\ std.lookup! E n x) Ys, std.once (same_args Ys Xs).
+elab_ty E (r.eq A B) (eq X Y) :- std.lookup! E A X, std.lookup! E B Y.
+
+pred same_args i:list tm, o:list tm.         % Xs is Ys in some order (Ys first)
+same_args [] [].
+same_args [Y|Ys] Xs :- take Y Xs Xs1, same_args Ys Xs1.
+pred take i:tm, o:list tm, o:list tm.        % Xs without one Y
+take Y [Y|Xs] Xs.
+take Y [X|Xs] [X|Xs1] :- take Y Xs Xs1.
+
+pred name_bind i:string, i:rty, i:tm, i:env, o:env. % an equation is substituted away
+name_bind N (r.s _ _) X E [pr N X|E].
+name_bind _ (r.eq _ _) _ E E.
+
 % -- statements of drawings
 % A rule binds the artefacts of its root layer, then its premises (a layer
 % that has a child, the goal of the premise) imply its conclusion (the first
@@ -191,15 +224,10 @@ ident_x S S :- not (rex.match "^[0-9_]" S).
 % else in the order of the drawing; an equality of n artefacts is n-1
 % equations. A dependency names an artefact bound before, in the same layer
 % or in an ancestor
-kind quant, elem type.
-type q.all, q.ex quant.
-type elem.art string -> string -> list string -> elem.  % id, sort, dependencies
-type elem.eq string -> string -> elem.                  % an equation between two ids
-
 pred rule_fm i:list layer, i:list art, o:fm.
 rule_fm Ls As F :-
   std.filter Ls is_root [layer R _], children Ls R Cs, split Ls Cs C Ps,
-  layer_els As R Els, binds [] Els q.all (premises Ls As Ps C) F.
+  layer_els As R Els, premises Ls As Ps C S, wrap q.all Els S S1, elab [] S1 F.
 
 pred is_root i:layer.
 is_root (layer _ none).
@@ -213,36 +241,13 @@ pred split i:list layer, i:list string, o:string, o:list string. % conclusion, p
 split Ls [C|Ps] C Ps     :- children Ls C [].
 split Ls [P|Cs] C [P|Ps] :- children Ls P [_|_], split Ls Cs C Ps.
 
-pred premises i:list layer, i:list art, i:list string, i:string, i:env, o:fm.
-premises _ As [] C E F :- layer_els As C Els, binds E Els q.ex nothing F.
-premises Ls As [P|Ps] C E (imp N F) :-
+pred premises i:list layer, i:list art, i:list string, i:string, o:rfm.
+premises _ As [] C S :- layer_els As C Els, wrap q.ex Els r.tt S.
+premises Ls As [P|Ps] C (r.imp N S) :-
   children Ls P [G|_], layer_els As P PEls, layer_els As G GEls,
-  binds E PEls q.all (e\ binds e GEls q.ex nothing) N,
-  premises Ls As Ps C E F.
+  wrap q.ex GEls r.tt N1, wrap q.all PEls N1 N, premises Ls As Ps C S.
 
-pred nothing i:env, o:fm.
-nothing _ tt.
-
-% [binds E Els Q K F] F binds with Q the elements Els in scope E, then is
-% what K gives in the scope extended with them
-pred binds i:env, i:list elem, i:quant, i:(pred i:env, o:fm), o:fm.
-binds E [] _ K F :- K E F.
-binds E [X|Xs] Q K F :-
-  el_ty E X T, quant Q T G F, pi x\ sigma E1\ el_bind X x E E1, binds E1 Xs Q K (G x).
-
-pred quant i:quant, o:ty, o:(tm -> fm), o:fm.         % builds or takes apart a binder
-quant q.all T F (all T F).
-quant q.ex T F (ex T F).
-
-pred el_ty i:env, i:elem, o:ty.
-el_ty E (elem.art _ N Ds) (s N Xs) :- std.map Ds (d\ x\ std.lookup! E d x) Xs.
-el_ty E (elem.eq A B) (eq X Y) :- std.lookup! E A X, std.lookup! E B Y.
-
-pred el_bind i:elem, i:tm, i:env, o:env.
-el_bind (elem.art I _ _) X E [pr I X|E].
-el_bind (elem.eq _ _) _ E E.
-
-pred layer_els i:list art, i:string, o:list elem.
+pred layer_els i:list art, i:string, o:list binder.
 layer_els As L Els :-
   std.filter As (in_layer L) Here, std.map Here (art_els As) Ess, std.flatten Ess KEls,
   signature Sig, std.length Sig N, M is 2 * N, std.iota M Ks,
@@ -251,22 +256,24 @@ layer_els As L Els :-
 pred in_layer i:string, i:art.
 in_layer L (art _ _ L _).
 
-pred keyed i:int, i:pair int elem, o:elem.
+pred keyed i:int, i:pair int binder, o:binder.
 keyed K (pr K X) X.
 
-pred art_els i:list art, i:art, o:list (pair int elem). % with the key of their group
-art_els _ (art I N _ KDs) [pr K (elem.art I N Ds)] :- not (N = "Equality"),
-  sort_keys N Ks, std.map Ks (k\ d\ std.lookup! KDs k d) Ds, rank N R, K is 2 * R.
+pred art_els i:list art, i:art, o:list (pair int binder). % with the key of their group
+art_els _ (art I N _ KDs) [pr K (pr I (r.s N Ds))] :- not (N = "Equality"),
+  declared N R SKs, std.map SKs fst Ks, std.map Ks (k\ d\ std.lookup! KDs k d) Ds, K is 2 * R.
 art_els As (art _ "Equality" _ KDs) Eqs :-          % its dependencies are 0, 1, ...
   std.length KDs M, std.iota M Is, std.map Is (i\ d\ std.lookup! KDs {calc (int_to_string i)} d) Ids,
   std.map Ids (sort_of As) Ns, std.map Ns rank Rs, std.fold Rs 0 std.max R,
   K is 2 * R + 1, chain K Ids Eqs.
 
+pred rank i:string, o:int.                   % the position of a sort
+rank N I :- declared N I _.
 pred sort_of i:list art, i:string, o:string.
 sort_of As I N :- std.mem As (art I N _ _).
 
-pred chain i:int, i:list string, o:list (pair int elem).
-chain K [A, B|Ids] [pr K (elem.eq A B)|Eqs] :- chain K [B|Ids] Eqs.
+pred chain i:int, i:list string, o:list (pair int binder).
+chain K [A, B|Ids] [pr K (pr "_" (r.eq A B))|Eqs] :- chain K [B|Ids] Eqs.
 chain _ [_] [].
 
 % -- Rocq scripts, as the workbench records them
@@ -281,15 +288,6 @@ pred id i:string.
 id T :- not (punct T).
 pred word i:string.                         % an identifier that is not a keyword
 word T :- id T, not (std.mem! ["forall", "ltac", "True"] T).
-
-% Statements, read as names, whose types are sorts applied to names or
-% equations between names
-kind rfm, rty type.
-type r.q quant -> string -> rty -> rfm -> rfm.
-type r.imp rfm -> rfm -> rfm.
-type r.tt rfm.
-type r.s string -> list string -> rty.
-type r.eq string -> string -> rty.
 
 pred parse.script o:string, o:rfm, o:list tac, i:list string, o:list string.
 parse.script R F T ["Lemma", R, ":"|S] S' :- parse.neg F S ["."|S1], parse.body T S1 ["Qed", "."|S'].
@@ -319,15 +317,11 @@ parse.ids [I|Is] [I|S] S' :- id I, parse.ids Is S S'.
 parse.ids [] [] [].
 parse.ids [] [T|S] [T|S] :- punct T.
 
-pred parse.binders o:list (pair string rty), i:list string, o:list string.
+pred parse.binders o:list binder, i:list string, o:list string.
 parse.binders Bs ["("|S] S' :-
   parse.ids [N|Ns] S [":"|S1], parse.ty T S1 [")"|S2], std.map [N|Ns] (n\ b\ b = pr n T) B1,
   parse.binders B2 S2 S', std.append B1 B2 Bs.
 parse.binders [] S S :- not (S = ["("|_]).
-
-pred wrap i:quant, i:list (pair string rty), i:rfm, o:rfm.
-wrap _ [] F F.
-wrap Q [pr N T|Bs] G (r.q Q N T F) :- wrap Q Bs G F.
 
 % Tactics. A proof is a list of them that ends with exact; intros_sigma
 % (which introduces the universal binders of the goal) is implicit
@@ -362,33 +356,7 @@ pred parse.tuple o:list string, i:list string, o:list string.
 parse.tuple [W|Ws] [W, ","|S] S' :- id W, parse.tuple Ws S S'.
 parse.tuple [W] [W|S] S :- id W, not (S = [","|_]).
 
-% -- elaboration: [elab E S F] the statement S of a rocqProof is the statement
-% F of its drawing, its names being bound in E (innermost first). The
-% arguments of a sort are compared in any order: in F they are in the order
-% of their keys, in Rocq in that of the workbench, which the archive does not
-% keep (a JSON object has no order). Proofs do not depend on it: their terms
-% have names, not types
-pred elab i:env, i:rfm, i:fm.
-elab E (r.q Q N T F) G :-
-  quant Q T1 F1 G, elab_ty E T T1, pi x\ sigma E1\ name_bind N T x E E1, elab E1 F (F1 x).
-elab E (r.imp A B) (imp A1 B1) :- elab E A A1, elab E B B1.
-elab _ r.tt tt.
-
-pred elab_ty i:env, i:rty, i:ty.
-elab_ty E (r.s N Ns) (s N Xs) :- std.map Ns (n\ x\ std.lookup! E n x) Ys, same_args Ys Xs.
-elab_ty E (r.eq A B) (eq X Y) :- std.lookup! E A X, std.lookup! E B Y.
-
-pred same_args i:list tm, i:list tm.         % the same, in any order
-same_args [] [].
-same_args [Y|Ys] Xs :- take Y Xs Xs1, same_args Ys Xs1.
-pred take i:tm, i:list tm, o:list tm.        % Xs without one Y
-take Y [Y|Xs] Xs.
-take Y [X|Xs] [X|Xs1] :- take Y Xs Xs1.
-
-pred name_bind i:string, i:rty, i:tm, i:env, o:env. % an equation is substituted away
-name_bind N (r.s _ _) X E [pr N X|E].
-name_bind _ (r.eq _ _) _ E E.
-
+% -- proofs
 pred binders_of i:rfm, o:list string.        % what intros_sigma introduces
 binders_of (r.q q.all N (r.s _ _) F) [N|Ns] :- binders_of F Ns.
 binders_of (r.q q.all _ (r.eq _ _) F) ["_"|Ns] :- binders_of F Ns.
@@ -399,7 +367,13 @@ binders_of r.tt [].
 % [proof F T P U] P is the proof T of F. If T uses a name out of scope, U is
 % the first one, with the tactic that uses it; else U stays a variable
 pred proof i:rfm, i:list tac, o:pf, o:pair string string.
-proof F T P U :- binders_of F Ns, intros Ns [] (e\ body e [] U T) P.
+proof F T P U :- binders_of F Ns, names intro Ns [] (e\ body e [] U T) P.
+
+% [names C Ns E K P] P binds the names Ns with C (intro or unpack), then is
+% what K gives in the scope E extended with them
+pred names i:((tm -> pf) -> pf), i:list string, i:env, i:(pred i:env, o:pf), o:pf.
+names _ [] E K P :- K E P.
+names C [N|Ns] E K Q :- Q = C P, pi x\ names C Ns [pr N x|E] K (P x).
 
 % [in_scope E X W U V] V is what the name X stands for in E. If X is not in
 % scope, the proof goes on (V is left unknown), and U is X with the tactic W
@@ -408,43 +382,26 @@ pred in_scope i:env, i:string, i:string, o:pair string string, o:tm.
 in_scope E X _ _ V :- std.lookup! E X V.
 in_scope E X W U _ :- not (std.lookup! E X _), std.once (U = pr X W ; true).
 
-pred intros i:list string, i:env, i:(pred i:env, o:pf), o:pf.
-intros [] E K P :- K E P.
-intros [N|Ns] E K (intro P) :- pi x\ intros Ns [pr N x|E] K (P x).
-
-pred unpacks i:list string, i:env, i:(pred i:env, o:pf), o:pf.
-unpacks [] E K P :- K E P.
-unpacks [N|Ns] E K (unpack P) :- pi x\ unpacks Ns [pr N x|E] K (P x).
-
 % [body E H U T P] P is the proof T, with the names E of terms and H of
-% premises, U as in proof. The arguments of a rule are terms (eq_refl is refl)
-% and premises
+% premises, U as in proof. The arguments of a rule are premises, and terms
+% (eq_refl is refl)
 pred body i:env, i:list (pair string pf), o:pair string string, i:list tac, o:pf.
 body E H U [tac.premise N F T|Ts] P :-
-  binders_of F Ns, intros Ns E (e\ body e H U T) Q, body E [pr N Q|H] U Ts P.
+  binders_of F Ns, names intro Ns E (e\ body e H U T) Q, body E [pr N Q|H] U Ts P.
 body E H U [tac.set X Y|Ts] P :-
   in_scope E Y {calc ("set (" ^ X ^ " := " ^ Y ^ ")")} U V, body [pr X V|E] H U Ts P.
 body E H U [tac.rename X Y|Ts] P :-
   in_scope E X {calc ("rename " ^ X ^ " into " ^ Y)} U V, body [pr Y V|E] H U Ts P.
 body E H U [tac.use R As Ns|Ts] (apply (named R) Xs Qs P) :-
   W is "@" ^ R ^ " " ^ {std.string.concat " " As},
-  std.map As (argument E H W U) Args, arguments Args Xs Qs, unpacks Ns E (e\ body e H U Ts) P.
+  std.map-filter As (std.lookup! H) Qs, std.map-filter As (term_arg E H W U) Xs,
+  names unpack Ns E (e\ body e H U Ts) P.
 body _ _ _ [tac.exact ["I"]] (done []).
 body E _ U [tac.exact Ws] (done Xs) :- not (Ws = ["I"]),
   W is "exact (" ^ {std.string.concat ", " Ws} ^ ")", std.map Ws (term_of E W U) Xs.
 
-kind rule_arg type.
-type a.tm tm -> rule_arg.
-type a.pf pf -> rule_arg.
-
-pred argument i:env, i:list (pair string pf), i:string, o:pair string string, i:string, o:rule_arg.
-argument _ H _ _ N (a.pf Q) :- std.lookup! H N Q.
-argument E H W U N (a.tm X) :- not (std.lookup! H N _), term_of E W U N X.
-
-pred arguments i:list rule_arg, o:list tm, o:list pf.
-arguments [] [] [].
-arguments [a.tm X|As] [X|Xs] Qs :- arguments As Xs Qs.
-arguments [a.pf Q|As] Xs [Q|Qs] :- arguments As Xs Qs.
+pred term_arg i:env, i:list (pair string pf), i:string, o:pair string string, i:string, o:tm.
+term_arg E H W U N X :- not (std.lookup! H N _), term_of E W U N X.
 
 pred term_of i:env, i:string, o:pair string string, i:string, o:tm.  % the name N, in the tactic W
 term_of _ _ _ "eq_refl" refl.
