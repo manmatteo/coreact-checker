@@ -1,55 +1,34 @@
 % Reads a development from an archive of coreact-workbench (the HRX file that
-% its Save button writes) with the plugin elpi-json, and checks it as
-% checker.elpi does:
-%   elpi -exec check_json elpi/from_json.elpi -- tests/joy_of_cats.hrx cut part
+% its Save button writes) with the plugin elpi-json; checker.elpi checks it.
 % The archive gives the signature (its section sorts.json) and the drawings
 % (drawings.json). The statement of a rule is read from the layers and
 % artefacts of its drawing, as the Rocq export of the workbench reads it
 % (rocq_export.ts); its proof, if it has one, from the Rocq script recorded
 % with it (rocqProof). The rules without a proof are axioms.
 accumulate "+elpi-json/utils".
-accumulate checker.
+accumulate syntax.
 
 type named string -> name.                   % a rule, by its name in Rocq
 typeabbrev env (list (pair string tm)).      % the artefacts or names in scope
 
-% [check_json [File|Backends]] checks the rules of File with each backend
-% (by default, both). If they do not check, it names the first rule that does
-% not, running script again on each prefix of the development
-pred check_json i:list string.
-check_json [File|Bs] :- open_in File C, read_all C T, close_in C, check_text File T Bs.
-
-pred read_all i:in_stream, o:string.
-read_all C S :- input C 1048576 S0, (eof C, S = S0 ; not (eof C), read_all C S1, S is S0 ^ S1).
-
-% [check_text Name Text Backends] the same, for the archive Name given as a
-% text, as in a browser. (Not with open_string: it writes the text to a
-% temporary file, and Elpi in WebAssembly has no files in a browser)
-pred check_text i:string, i:string, i:list string.
-check_text Name T [] :- check_text Name T ["cut", "part"].
-check_text Name T [B|Bs] :-
-  read_archive Name T Sig L, (signature Sig => std.forall [B|Bs] (check_with L)).
-
-pred check_with i:list (pair string item), i:string.
-check_with L B :-
-  must (backend B _) {msg B "not a backend (cut, part)"},
-  std.map L snd Is, ((development Is => check [B]) ; first_bad B [] L).
-
-pred first_bad i:string, i:list item, i:list (pair string item).
-first_bad B _ [] :- std.fatal-error {msg B "the development does not check"}.
-first_bad B Ok [pr N I|L] :- backend B E, std.append Ok [I] Ok1,
-  (std.once (script E Ok1), first_bad B Ok1 L ; std.fatal-error {calc (B ^ ": " ^ N ^ " does not check")}).
+% What a drawing is, for the checker: a rule to check, or why not. The
+% checker says why, and goes on with the other rules
+kind row type.
+type row.item item -> row.             % a rule: an axiom, or a theorem with its proof
+type row.unread item -> string -> row. % a rule whose proof cannot be read: why; the
+                                       % rules after it know it as this axiom
+type row.not-rule string -> row.       % not a rule: why
 
 % [read_archive File T Sig L] Sig is the signature of the archive File, of
-% text T, and L its rules with the names of their drawings
-pred read_archive i:string, i:string, o:list sortdecl, o:list (pair string item).
+% text T, and L what its rules are, with the names of their drawings
+pred read_archive i:string, i:string, o:list sortdecl, o:list (pair string row).
 read_archive File T Sig L :-
   read_hrx File T Ss, section File Ss "sorts.json" S, section File Ss "drawings.json" D,
-  must (ordered_json S (json.list JSs)) {msg File "sorts.json is not a list"},
+  must (json.from_string S (json.list JSs) ok) {msg File "sorts.json is not a list"},
   decode_sorts File [] JSs Sig,
   must (json.from_string D JD ok, json.lookup JD "drawings" (json.list JDs))
     {msg File "drawings.json has no list of drawings"},
-  (signature Sig => (std.map JDs decode Dws, std.filter Dws is_rule Rs, std.map Rs item L)).
+  (signature Sig => (std.map JDs decode Dws, std.filter Dws is_rule Rs, std.map Rs rule_row L)).
 
 pred must i:prop, i:string.                  % P, else stop with the message M
 must P M :- std.once (P ; std.fatal-error M).
@@ -77,37 +56,12 @@ section File Ss P B :-
     {msg File {calc ("the archive has no section " ^ P ^ ", or several")}},
   B is substring S N (size S - N).
 
-% -- JSON whose objects keep the order of their keys, which elpi-json sorts.
-% The tokens are the strings, the punctuation, and what lies between them;
-% elpi-json reads the strings and the other values
-pred ordered_json i:string, o:json.
-ordered_json S J :-
-  rex.replace "\\(\"\\([^\"\\\\]\\|\\\\.\\)*\"\\|[][{}:,]\\)" "\n\\1\n" S S1, rex.split "\n" S1 Ps,
-  std.map-filter Ps (p\ t\ rex.replace "^[ \t]+\\|[ \t]+$" "" p t, not (t = "")) Ts,
-  oj.value J Ts [].
-
-pred oj.value o:json, i:list string, o:list string.
-oj.value (json.assoc KVs) ["{"|S] S' :- oj.seq oj.member KVs S ["}"|S'].
-oj.value (json.list Vs) ["["|S] S' :- oj.seq oj.value Vs S ["]"|S'].
-oj.value J [T|S] S :- not (std.mem! ["{", "}", "[", "]", ":", ","] T), json.from_string T J ok.
-
-pred oj.member o:pair string json, i:list string, o:list string.
-oj.member (pr K V) [T, ":"|S] S' :- json.from_string T (json.string K) ok, oj.value V S S'.
-
-% [oj.seq P Xs S S'] the Xs, as P reads them, separated by commas
-pred oj.seq i:(pred o:A, i:list string, o:list string), o:list A, i:list string, o:list string.
-oj.seq _ [] S S.
-oj.seq P [X|Xs] S S' :- P X S S1, oj.seq1 P Xs S1 S'.
-pred oj.seq1 i:(pred o:A, i:list string, o:list string), o:list A, i:list string, o:list string.
-oj.seq1 _ [] S S.
-oj.seq1 P [X|Xs] [","|S] S' :- P X S S1, oj.seq1 P Xs S1 S'.
-
 % -- signature
 % The sorts of sorts.json, in its order, which is the order of their
-% declaration (that is the order of the binders of a layer), each with its
-% dependencies (key, sort) in their order there, which is the order of the
-% object given to newSort: the workbench writes a sort after the ones it
-% depends on, and the keys of an object in the order of JavaScript
+% declaration (that is the order of the binders of a layer): the workbench
+% writes a sort after the ones it depends on. Each has its dependencies (key,
+% sort) in the order of their keys, as elpi-json sorts them: the arguments of
+% a sort are in this order (see elab)
 kind sortdecl type.
 type sortdecl string -> list (pair string string) -> sortdecl.
 pred signature o:list sortdecl.
@@ -174,24 +128,45 @@ pred decode_proof i:json, o:string.
 decode_proof J P  :- json.lookup J "rocqProof" (json.string P).
 decode_proof J "" :- not (json.lookup J "rocqProof" _).
 
-% -- items: a rule with a proof is a theorem, one without is an axiom
-pred item i:drawing, o:pair string item.
-item (drawing N _ Ls As P) (pr N I) :-
-  std.forall As (known_sort N),
-  must (rule_fm Ls As F) {msg N "not a rule: see its layers and the dependencies of its artefacts"},
-  tokens P Ts, item_aux N F Ts I.
+% -- rows: a rule with a proof is a theorem, one without is an axiom. Why a
+% drawing is not a rule, or why its proof cannot be read, is the first of the
+% checks below that fails
+pred rule_row i:drawing, o:pair string row.
+rule_row (drawing N _ Ls As P) (pr N R) :-
+  std.map-filter As unknown_sort Us,
+  needs (Us = []) (row.not-rule {not_in_signature Us}) R (
+  needs (rule_fm Ls As F) (row.not-rule "not a rule: see its layers and the dependencies of its artefacts") R (
+  tokens P Ts, rule_name N Ts I, holds I F Ts R)).
 
-pred known_sort i:string, i:art.
-known_sort N (art _ S _ _) :-
-  must (S = "Equality" ; sort_keys S _) {msg N {calc ("the sort " ^ S ^ " is not in the signature")}}.
+pred unknown_sort i:art, o:string.
+unknown_sort (art _ S _ _) S :- not (S = "Equality"), not (sort_keys S _).
+pred not_in_signature i:list string, o:string.
+not_in_signature [] "".
+not_in_signature [S|_] M :- M is "the sort " ^ S ^ " is not in the signature".
 
-pred item_aux i:string, i:fm, i:list string, o:item.
-item_aux N F [] (axiom (named R) F) :- ident N I, R is I ^ "_rule".
-item_aux N F Ts (thm (named R) F P) :- Ts = [_|_],
-  must (not (std.rev Ts [".", "Admitted"|_])) {msg N "its proof is admitted"},
-  must (parse.script R S T Ts []) {msg N "cannot read its rocqProof"},
-  must (elab [] S F) {msg N "the statement of its rocqProof is not the one of its drawing"},
-  must (proof S T P) {msg N "its rocqProof uses a name that is not in scope"}.
+% [rule_name N Ts R] R is the name in Rocq of the rule of the drawing N: that
+% of the Lemma of its proof (of tokens Ts), else as the workbench names it
+pred rule_name i:string, i:list string, o:string.
+rule_name _ ["Lemma", R|_] R.
+rule_name N Ts R :- not (Ts = ["Lemma"|_]), ident N I, R is I ^ "_rule".
+
+% [holds I F Ts R] R is the rule I of statement F, given the tokens Ts of its
+% proof
+pred holds i:string, i:fm, i:list string, o:row.
+holds I F [] (row.item (axiom (named I) F)).
+holds I F Ts R :- Ts = [_|_], A = axiom (named I) F,
+  needs (not (std.rev Ts [".", "Admitted"|_])) (row.unread A "its proof is admitted") R (
+  needs (parse.script I S T Ts []) (row.unread A "cannot read its rocqProof") R (
+  needs (elab [] S F) (row.unread A "the statement of its rocqProof is not the one of its drawing") R (
+  proof S T P U, if (var U) (R = row.item (thm (named I) F P)) (out_of_scope U M, R = row.unread A M)))).
+
+pred out_of_scope i:pair string string, o:string.
+out_of_scope (pr X W) M :- M is "its rocqProof uses " ^ X ^ " where it is not in scope: " ^ W.
+
+% [needs P Why X K] K, if P holds (by its first proof); else X is Why
+pred needs i:prop, i:A, o:A, i:prop.
+needs P _ _ K :- std.once P, K.
+needs P W W _ :- not P.
 
 % [ident S I] I is the identifier of Rocq for S, as in sanitizeIdent: a
 % character (an UTF-16 unit of it) is _ unless in A-Za-z0-9_', and x comes
@@ -255,7 +230,7 @@ binds E [] _ K F :- K E F.
 binds E [X|Xs] Q K F :-
   el_ty E X T, quant Q T G F, pi x\ sigma E1\ el_bind X x E E1, binds E1 Xs Q K (G x).
 
-pred quant i:quant, i:ty, o:(tm -> fm), o:fm.
+pred quant i:quant, o:ty, o:(tm -> fm), o:fm.         % builds or takes apart a binder
 quant q.all T F (all T F).
 quant q.ex T F (ex T F).
 
@@ -387,16 +362,28 @@ pred parse.tuple o:list string, i:list string, o:list string.
 parse.tuple [W|Ws] [W, ","|S] S' :- id W, parse.tuple Ws S S'.
 parse.tuple [W] [W|S] S :- id W, not (S = [","|_]).
 
-% -- elaboration: names are bound, innermost first
-pred elab i:env, i:rfm, o:fm.
+% -- elaboration: [elab E S F] the statement S of a rocqProof is the statement
+% F of its drawing, its names being bound in E (innermost first). The
+% arguments of a sort are compared in any order: in F they are in the order
+% of their keys, in Rocq in that of the workbench, which the archive does not
+% keep (a JSON object has no order). Proofs do not depend on it: their terms
+% have names, not types
+pred elab i:env, i:rfm, i:fm.
 elab E (r.q Q N T F) G :-
-  elab_ty E T T1, quant Q T1 F1 G, pi x\ sigma E1\ name_bind N T x E E1, elab E1 F (F1 x).
+  quant Q T1 F1 G, elab_ty E T T1, pi x\ sigma E1\ name_bind N T x E E1, elab E1 F (F1 x).
 elab E (r.imp A B) (imp A1 B1) :- elab E A A1, elab E B B1.
 elab _ r.tt tt.
 
-pred elab_ty i:env, i:rty, o:ty.
-elab_ty E (r.s N Ns) (s N Xs) :- std.map Ns (n\ x\ std.lookup! E n x) Xs.
+pred elab_ty i:env, i:rty, i:ty.
+elab_ty E (r.s N Ns) (s N Xs) :- std.map Ns (n\ x\ std.lookup! E n x) Ys, same_args Ys Xs.
 elab_ty E (r.eq A B) (eq X Y) :- std.lookup! E A X, std.lookup! E B Y.
+
+pred same_args i:list tm, i:list tm.         % the same, in any order
+same_args [] [].
+same_args [Y|Ys] Xs :- take Y Xs Xs1, same_args Ys Xs1.
+pred take i:tm, i:list tm, o:list tm.        % Xs without one Y
+take Y [Y|Xs] Xs.
+take Y [X|Xs] [X|Xs1] :- take Y Xs Xs1.
 
 pred name_bind i:string, i:rty, i:tm, i:env, o:env. % an equation is substituted away
 name_bind N (r.s _ _) X E [pr N X|E].
@@ -409,8 +396,17 @@ binders_of (r.q q.ex _ _ _) [].
 binders_of (r.imp _ _) [].
 binders_of r.tt [].
 
-pred proof i:rfm, i:list tac, o:pf.
-proof F T P :- binders_of F Ns, intros Ns [] (e\ body e [] T) P.
+% [proof F T P U] P is the proof T of F. If T uses a name out of scope, U is
+% the first one, with the tactic that uses it; else U stays a variable
+pred proof i:rfm, i:list tac, o:pf, o:pair string string.
+proof F T P U :- binders_of F Ns, intros Ns [] (e\ body e [] U T) P.
+
+% [in_scope E X W U V] V is what the name X stands for in E. If X is not in
+% scope, the proof goes on (V is left unknown), and U is X with the tactic W
+% that uses it, unless U already is an earlier name
+pred in_scope i:env, i:string, i:string, o:pair string string, o:tm.
+in_scope E X _ _ V :- std.lookup! E X V.
+in_scope E X W U _ :- not (std.lookup! E X _), std.once (U = pr X W ; true).
 
 pred intros i:list string, i:env, i:(pred i:env, o:pf), o:pf.
 intros [] E K P :- K E P.
@@ -420,31 +416,36 @@ pred unpacks i:list string, i:env, i:(pred i:env, o:pf), o:pf.
 unpacks [] E K P :- K E P.
 unpacks [N|Ns] E K (unpack P) :- pi x\ unpacks Ns [pr N x|E] K (P x).
 
-% [body E H T P] P is the proof T, with the names E of terms and H of premises.
-% The arguments of a rule are terms (eq_refl is refl) and premises
-pred body i:env, i:list (pair string pf), i:list tac, o:pf.
-body E H [tac.premise N F T|Ts] P :-
-  binders_of F Ns, intros Ns E (e\ body e H T) Q, body E [pr N Q|H] Ts P.
-body E H [tac.set X Y|Ts] P :- std.lookup! E Y V, body [pr X V|E] H Ts P.
-body E H [tac.rename X Y|Ts] P :- std.lookup! E X V, body [pr Y V|E] H Ts P.
-body E H [tac.use R As Ns|Ts] (apply (named R) Xs Qs P) :-
-  std.map As (argument E H) Args, arguments Args Xs Qs, unpacks Ns E (e\ body e H Ts) P.
-body _ _ [tac.exact ["I"]] (done []).
-body E _ [tac.exact Ws] (done Xs) :- not (Ws = ["I"]), std.map Ws (term_of E) Xs.
+% [body E H U T P] P is the proof T, with the names E of terms and H of
+% premises, U as in proof. The arguments of a rule are terms (eq_refl is refl)
+% and premises
+pred body i:env, i:list (pair string pf), o:pair string string, i:list tac, o:pf.
+body E H U [tac.premise N F T|Ts] P :-
+  binders_of F Ns, intros Ns E (e\ body e H U T) Q, body E [pr N Q|H] U Ts P.
+body E H U [tac.set X Y|Ts] P :-
+  in_scope E Y {calc ("set (" ^ X ^ " := " ^ Y ^ ")")} U V, body [pr X V|E] H U Ts P.
+body E H U [tac.rename X Y|Ts] P :-
+  in_scope E X {calc ("rename " ^ X ^ " into " ^ Y)} U V, body [pr Y V|E] H U Ts P.
+body E H U [tac.use R As Ns|Ts] (apply (named R) Xs Qs P) :-
+  W is "@" ^ R ^ " " ^ {std.string.concat " " As},
+  std.map As (argument E H W U) Args, arguments Args Xs Qs, unpacks Ns E (e\ body e H U Ts) P.
+body _ _ _ [tac.exact ["I"]] (done []).
+body E _ U [tac.exact Ws] (done Xs) :- not (Ws = ["I"]),
+  W is "exact (" ^ {std.string.concat ", " Ws} ^ ")", std.map Ws (term_of E W U) Xs.
 
 kind rule_arg type.
 type a.tm tm -> rule_arg.
 type a.pf pf -> rule_arg.
 
-pred argument i:env, i:list (pair string pf), i:string, o:rule_arg.
-argument _ H N (a.pf Q) :- std.lookup! H N Q.
-argument E H N (a.tm X) :- not (std.lookup! H N _), term_of E N X.
+pred argument i:env, i:list (pair string pf), i:string, o:pair string string, i:string, o:rule_arg.
+argument _ H _ _ N (a.pf Q) :- std.lookup! H N Q.
+argument E H W U N (a.tm X) :- not (std.lookup! H N _), term_of E W U N X.
 
 pred arguments i:list rule_arg, o:list tm, o:list pf.
 arguments [] [] [].
 arguments [a.tm X|As] [X|Xs] Qs :- arguments As Xs Qs.
 arguments [a.pf Q|As] Xs [Q|Qs] :- arguments As Xs Qs.
 
-pred term_of i:env, i:string, o:tm.
-term_of _ "eq_refl" refl.
-term_of E N X :- not (N = "eq_refl"), std.lookup! E N X.
+pred term_of i:env, i:string, o:pair string string, i:string, o:tm.  % the name N, in the tactic W
+term_of _ _ _ "eq_refl" refl.
+term_of E W U N X :- not (N = "eq_refl"), in_scope E N W U X.

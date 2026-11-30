@@ -1,14 +1,87 @@
-% Runs a development through the chosen backends (by default, both).
+% The checker: runs a development through the kernel (kernel.elpi) with
+% equality backends (by default, both), and says for each rule whether it
+% is an axiom, whether its proof checks, or why not. The development is
+% either an archive of coreact-workbench, read by from_json.elpi:
+%   elpi -exec check_json elpi/checker.elpi -- tests/joy_of_cats.hrx cut part
+% or written by hand, as in tests/mono.elpi: main :- check ["cut", "part"].
 accumulate kernel.
 accumulate eq_cut.
 accumulate eq_part.
+accumulate from_json.
 
 pred backend o:string, o:eq_ctx.
 backend "cut"  links.
 backend "part" (part []).
 
-pred check i:list string.                    % elpi -exec check FILE -- cut part
-check Bs :- development L, std.length L N, std.forall Bs (b\ check1 b L N).
+pred check i:list string.                    % the development
+check Bs :- development L, std.map L item_row Rs, report_on "the development" Bs Rs.
 
-pred check1 i:string, i:list item, i:int.
-check1 B L N :- backend B E, script E L, print B ":" N "items checked".
+pred item_row i:item, o:pair string row.
+item_row I (pr S (row.item I)) :- (I = axiom R _ ; I = thm R _ _ ; I = def R _), std.any->string R S.
+
+% [check_json [File|Backends]] the archive File
+pred check_json i:list string.
+check_json [File|Bs] :- open_in File C, read_all C T, close_in C, check_text File T Bs.
+
+pred read_all i:in_stream, o:string.
+read_all C S :- input C 1048576 S0, (eof C, S = S0 ; not (eof C), read_all C S1, S is S0 ^ S1).
+
+% [check_text Name Text Backends] the archive Name, given as a text, as in a
+% browser. (Not with open_string: it writes the text to a temporary file, and
+% Elpi in WebAssembly has no files in a browser)
+pred check_text i:string, i:string, i:list string.
+check_text Name T Bs :- read_archive Name T Sig Rs, (signature Sig => report_on Name Bs Rs).
+
+% [report_on Name Bs Rs] says what each rule of Rs is, then sums up (Name:
+% what Rs is); it stops with an error if a rule does not check
+pred report_on i:string, i:list string, i:list (pair string row).
+report_on Name [] Rs :- report_on Name ["cut", "part"] Rs.
+report_on Name [B|Bs] Rs :-
+  std.forall [B|Bs] is_backend, report [B|Bs] [] Rs 0 N, std.length Rs M, summary Name [B|Bs] N M.
+
+pred is_backend i:string.
+is_backend B :- std.once (backend B _ ; std.fatal-error {calc (B ^ ": not a backend (cut, part)")}).
+
+pred summary i:string, i:list string, i:int, i:int.  % N of the M rules do not check
+summary Name Bs 0 M :-
+  S is Name ^ ": its " ^ int_to_string M ^ " rules check with " ^ {std.string.concat ", " Bs}, print S.
+summary Name _ N M :- N > 0,
+  std.fatal-error {calc (Name ^ ": " ^ int_to_string N ^ " of its " ^ int_to_string M ^ " rules do not check")}.
+
+% [report Bs Ks Rs N N'] checks each rule of Rs with each backend of Bs, as
+% the last item of a script after the rules Ks before it (last first). Those
+% are known as axioms, even when they do not check (as Admitted in Rocq), so
+% that a rule that does not check does not hide the others; but not when
+% their statement is not well formed. N' - N rules do not check
+pred report i:list string, i:list item, i:list (pair string row), i:int, o:int.
+report _ _ [] N N.
+report Bs Ks [pr D (row.not-rule M)|L] N N' :- say D M, N1 is N + 1, report Bs Ks L N1 N'.
+report Bs Ks [pr D (row.unread A M)|L] N N' :-
+  say D M, N1 is N + 1, keep Bs Ks 1 A Ks1, report Bs Ks1 L N1 N'.
+report Bs Ks [pr D (row.item I)|L] N N' :-
+  std.filter Bs (b\ not (checks b Ks I)) Fs, verdict I Fs M K, say D M, N1 is N + K,
+  known_as I A, keep Bs Ks K A Ks1, report Bs Ks1 L N1 N'.
+
+pred checks i:string, i:list item, i:item.   % with the backend B
+checks B Ks I :- backend B E, std.rev [I|Ks] L, std.once (script E L).
+
+% [verdict I Fs M K] M says what I is, if it does not check with the backends
+% Fs (K = 1 if there are some)
+pred verdict i:item, i:list string, o:string, o:int.
+verdict I [] M 0 :- (I = axiom _ _, M = "axiom" ; I = thm _ _ _, M = "checked" ; I = def _ _, M = "definition").
+verdict I [F|Fs] M 1 :-
+  (I = thm _ _ _, W = "does not check" ; not (I = thm _ _ _), W = "not well formed"),
+  M is W ^ " with " ^ {std.string.concat ", " [F|Fs]}.
+
+pred known_as i:item, o:item.                % how the rules after I know it
+known_as (thm R F _) (axiom R F).
+known_as I I :- not (I = thm _ _ _).
+
+% [keep Bs Ks K A Ks'] the rules after know A too, if its rule checked (K = 0)
+% or if A checks
+pred keep i:list string, i:list item, i:int, i:item, o:list item.
+keep _ Ks 0 A [A|Ks].
+keep Bs Ks 1 A Ks' :- if (std.forall Bs (b\ checks b Ks A)) (Ks' = [A|Ks]) (Ks' = Ks).
+
+pred say i:string, i:string.
+say D M :- S is D ^ ": " ^ M, print S.

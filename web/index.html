@@ -67,7 +67,7 @@
   // an Elpi string: only \ and " need escaping
   const elpiString = (s) => '"' + s.replace(/[\\"]/g, (c) => "\\" + c) + '"';
 
-  // Compiles elpi/from_json.elpi with Elpi's API (elpi-api.js), where files
+  // Compiles elpi/checker.elpi with Elpi's API (elpi-api.js), where files
   // maps the paths of the files it accumulates (/elpi/*.elpi,
   // /packages/elpi-json/*) to their texts. Gives check(name, text, backends)
   // = { ok, output, message }: whether the archive checks with the backends,
@@ -77,7 +77,7 @@
     Setup.setStdFormatter((s) => (output += s));
     Setup.setErrFormatter((s) => (output += s));
     const elpi = Setup.init({
-      // accumulate checker, in /elpi/from_json.elpi: /elpi/checker.elpi
+      // accumulate from_json, in /elpi/checker.elpi: /elpi/from_json.elpi
       fileResolver: (unit, cwd) => {
         const path = unit.startsWith("/") ? unit : `${cwd}/${unit}`;
         return path.endsWith(".elpi") ? path : `${path}.elpi`;
@@ -87,7 +87,7 @@
         throw new Error(`${path}: no such file`);
       },
     });
-    const source = "/elpi/from_json.elpi";
+    const source = "/elpi/checker.elpi";
     const { program } = Compile.program(elpi, Parse.programFrom(elpi, files[source], { source }).program);
     return (name, text, backends) => {
       output = "";

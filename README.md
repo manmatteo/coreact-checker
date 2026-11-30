@@ -11,14 +11,16 @@ stays on your machine.
 
 **From the command line,** with Nix:
 
-    nix develop -c elpi -exec check_json elpi/from_json.elpi -- my.hrx cut part
+    nix develop -c elpi -exec check_json elpi/checker.elpi -- my.hrx cut part
 
-If a proof does not check, it names the first rule that fails.
+It says, for each rule, whether it is an axiom, whether its proof checks, or why not: a rule that
+does not check is taken as an axiom by the ones after it, so that it does not hide them.
 
 ## Layout
 
-- `elpi/`: the checker. `from_json.elpi` reads an archive (with the elpi-json plugin), and
-  `kernel.elpi` checks the proofs, with `eq_cut.elpi` or `eq_part.elpi` for equalities.
+- `elpi/`: the checker. `checker.elpi` is the entry point, for an archive or a development written
+  by hand; `from_json.elpi` reads an archive (with the elpi-json plugin), and `kernel.elpi` checks
+  the proofs, with `eq_cut.elpi` or `eq_part.elpi` for equalities.
 - `tests/`: `joy_of_cats.hrx`, results of *The Joy of Cats* (Adámek–Herrlich–Strecker) proved in
   the workbench, which is also the example of the page; `neg.elpi`, proofs that every backend must
   accept or reject; `mono.elpi`, a development written by hand.

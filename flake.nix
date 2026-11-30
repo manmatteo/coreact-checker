@@ -53,7 +53,9 @@
           };
         });
 
-      # the tests of tests/; the example checks, and a broken copy does not
+      # the tests of tests/; the example checks, and broken copies do not: one
+      # whose proofs are wrong, one whose proofs use a name out of scope (the
+      # report names it, and goes on to the other rules)
       checks = forAll (pkgs:
         let ocamlPackages = ocamlPackagesOf pkgs; in {
           default = pkgs.runCommand "coreact-checker-tests" {
@@ -63,9 +65,13 @@
             cd ${./.}
             elpi -test tests/mono.elpi
             elpi -test tests/neg.elpi
-            elpi -exec check_json elpi/from_json.elpi -- tests/joy_of_cats.hrx
+            elpi -exec check_json elpi/checker.elpi -- tests/joy_of_cats.hrx
             sed 's/exact isMono_4\./exact isMono_2./' tests/joy_of_cats.hrx > $TMPDIR/broken.hrx
-            if elpi -exec check_json elpi/from_json.elpi -- $TMPDIR/broken.hrx cut; then exit 1; fi
+            if elpi -exec check_json elpi/checker.elpi -- $TMPDIR/broken.hrx cut; then exit 1; fi
+            sed 's/exact isMono_4\./exact nowhere./' tests/joy_of_cats.hrx > $TMPDIR/unbound.hrx
+            if elpi -exec check_json elpi/checker.elpi -- $TMPDIR/unbound.hrx cut > $TMPDIR/out 2>&1; then exit 1; fi
+            grep -q 'uses nowhere where it is not in scope: exact (nowhere)' $TMPDIR/out
+            grep -q ': 2 of its .* rules do not check' $TMPDIR/out
             touch $out
           '';
         });
