@@ -1,0 +1,31 @@
+% Explicit proof-term FPC: deterministic, zero search, rejects holes.
+accumulate kernel.
+
+kind pf type.
+type intro      (tm -> pf) -> pf.                         % bind an eigenvariable
+type unpack     (tm -> pf) -> pf.                         % bind an existential assumption
+type apply      name -> list tm -> list pf -> pf -> pf.   % apply a rule, then continue
+type done       list tm -> pf.                            % reach the goal, with witnesses
+type intro_rule (name -> pf) -> pf.                       % bind a premise
+
+type tm_idx    tm -> index.
+type pf.cert   pf -> cert.
+type pf.args   list tm -> list pf -> pf -> cert.
+type pf.unpack pf -> cert.
+type pf.wits   list tm -> cert.
+
+pred tm_to_idx i:tm, i:ty, o:index.
+tm_to_idx refl (eq _ _) refl_idx.
+tm_to_idx X    (s _ _)  (tm_idx X) :- not (var X).
+
+all_jc      (pf.cert (intro P)) X _ (tm_idx X) (pf.cert (P X)).
+arr_jc      (pf.cert (intro_rule P)) N (pf.cert (P N)).
+decideL_je  (pf.cert (apply N Xs Ps P)) (pf.args Xs Ps P) N.
+decideR_je  (pf.cert (done Ws)) (pf.wits Ws).
+all_je      (pf.args [X|Xs] Ps P) (pf.args Xs Ps P) T I :- tm_to_idx X T I.
+arr_je      (pf.args [] [Q|Qs] P) (pf.cert Q) (pf.args [] Qs P).
+releaseL_je (pf.args [] [] P) (pf.unpack P).
+some_jc     (pf.unpack (unpack P)) X _ (tm_idx X) (pf.unpack (P X)).
+true_jc     (pf.unpack P) (pf.cert P).
+some_je     (pf.wits [X|Xs]) (pf.wits Xs) T I :- tm_to_idx X T I.
+true_je     (pf.wits []).

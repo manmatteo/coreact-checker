@@ -7,6 +7,8 @@
 accumulate kernel.
 accumulate eq_cut.
 accumulate eq_part.
+accumulate fpc_pf.
+accumulate fpc_trace.
 accumulate from_json.
 
 pred backend o:string, o:eq_ctx.

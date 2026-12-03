@@ -1,0 +1,31 @@
+% ProofTrace FPC: clerks and experts over the kernel's indexed storage.
+accumulate kernel.
+
+kind trace_step, trace_sub type.
+type trace.apply name -> list index -> list trace_sub -> list index -> trace_step.
+                 % rule, root arg indices, premise subgoals, conclusion store indices
+type trace.prove list index -> trace_step.
+type trace_sub   list index -> list trace_step -> trace_sub.
+                 % premise intro indices, steps
+
+type id_idx string -> string -> index.
+
+type trace.cert   list index -> list trace_step -> cert.
+type trace.args   list index -> list trace_sub -> list index -> list trace_step -> cert.
+type trace.unpack list index -> list trace_step -> cert.
+type trace.wits   list index -> cert.
+
+all_jc      (trace.cert [I|Is] Steps) _ _ I (trace.cert Is Steps).
+decideL_je  (trace.cert [] [trace.apply N Args Prems Concls|Steps])
+            (trace.args Args Prems Concls Steps) N.
+decideR_je  (trace.cert [] [trace.prove Wits]) (trace.wits Wits).
+all_je      (trace.args [I|Args] Prems Concls Steps)
+            (trace.args Args Prems Concls Steps) _ I.
+arr_je      (trace.args [] [trace_sub PIs DSteps|Prems] Concls Steps)
+            (trace.cert PIs DSteps)
+            (trace.args [] Prems Concls Steps).
+releaseL_je (trace.args [] [] Concls Steps) (trace.unpack Concls Steps).
+some_jc     (trace.unpack [I|Concls] Steps) _ _ I (trace.unpack Concls Steps).
+true_jc     (trace.unpack [] Steps) (trace.cert [] Steps).
+some_je     (trace.wits [I|Wits]) (trace.wits Wits) _ I.
+true_je     (trace.wits []).
