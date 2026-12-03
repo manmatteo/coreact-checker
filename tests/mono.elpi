@@ -21,7 +21,7 @@ development [
  thm monocomp
   (all @v a\ all @v b\ all @v c\ all (@e a b) m\ all (@e b c) n\ all (@e a c) h\
    all (@t m n h) _\ all (@m m) _\ all (@m n) _\ ex (@m h) _\ tt)
-  (intro a\ intro b\ intro c\ intro m\ intro n\ intro h\ intro tr\ intro mm\ intro mn\
+  (pf.cert (intro a\ intro b\ intro c\ intro m\ intro n\ intro h\ intro tr\ intro mm\ intro mn\
    apply mono [a, c, h] [
       intro x\ intro f\ intro g\ intro u\ intro tf\ intro tg\
       apply comp [x, a, b, f, m]   [] (unpack mf\ unpack t1\
@@ -33,6 +33,6 @@ development [
       apply (inv mono 0) [b, c, n, mn, x, mf, mg, u, t3, t4] [] (unpack _\
       apply (inv mono 0) [a, b, m, mm, x, f, g, mf, t1, t2] [] (unpack _\
       done [refl])))))))) ]
-   (unpack r\ done [r]))
+   (unpack r\ done [r])))
 ].
 main :- check ["cut", "part"].
