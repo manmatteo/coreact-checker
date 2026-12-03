@@ -1,88 +1,105 @@
 % The rules, parametric in an equality backend (see equality.elpi).
 accumulate equality.
 
-pred of i:tm, o:ty. % presheaf context
-pred known i:name, o:fm.
+type no_idx, refl_idx index.
+pred storage o:index, o:tm, o:ty. % indexed presheaf context
+pred known   i:name, o:fm.
 
 pred equals i:eq_ctx, i:list tm, i:list tm.
 equals _ [] [].
 equals E [X|Xs] [Y|Ys] :- equal E X Y, equals E Xs Ys.
 
-pred of_ty i:eq_ctx, i:tm, i:ty. % X : T, up to equality
-of_ty E refl (eq A B) :- equal E A B.
-of_ty E X (s N Ys)    :- of X (s N Xs), equals E Xs Ys.
+pred initialR i:eq_ctx, o:index, o:tm, i:ty. % positive atom initial rule (and =R for refl)
+initialR E refl_idx refl (eq A B) :- equal E A B.
+initialR E I        X    (s N Ys) :- storage I X (s N Xs), equals E Xs Ys.
 
-pred assume i:eq_ctx, i:tm, i:ty, i:(eq_ctx -> prop). % continue under X : T
-assume E _ (eq A B) K :- assume_eq E A B K.
-assume E X (s N Xs) K :- of X (s N Xs) => add_var E X K.
+pred assume i:eq_ctx, i:index, i:tm, i:ty, i:(eq_ctx -> prop). % storeL (and =L for eq)
+assume E _ _ (eq A B) K :- assume_eq E A B K.
+assume E I X (s N Xs) K :- storage I X (s N Xs) => add_var E X K.
 
-% The focused reading (LJF): all and imp are negative, ex and tt positive, and
-% sorts are positive atoms. A rule is a bipole, and apply runs it in one go:
-%   apply       decide on a rule, focusing on the left (term match, then premise proofs)
-%   unpack      end of the focus: open the rule's existential conclusion on the left
-%   done        decide on the right; its witnesses are the right focus
-%   intro       eigenvariables of the right asynchronous phase (root layer)
-%   intro_rule  local rule hypotheses of the right asynchronous phase (-D SECOND)
-% of_ty is the initial rule (and =R, for refl); assume_eq is =L.
+% The focused reading (LJF) as an FPC kernel: all and imp are negative, ex and
+% tt positive, and sorts are positive atoms. A rule is a bipole, and the kernel
+% delegates proof choices to clerks (_jc) and experts (_je) over the open types
+% cert and index (implemented e.g. by fpc_pf.elpi and fpc_trace.elpi).
 
-% 1. Right async (R↑): introduce the root layer (and premises, if second-order)
-pred prove i:eq_ctx, i:pf, i:fm.
-prove E (intro P) (all T F) :- pi x\ assume E x T (d\ prove d (P x) (F x)).
-:if "SECOND" prove E (intro_rule P) (imp N F) :- pi n\ known n N => prove E (P n) F.
-prove E P (ex T F)          :- solve E P (ex T F).
-prove E P tt                :- solve E P tt.
+pred all_jc      i:cert, i:tm, i:ty, o:index, o:cert. % R↑: all-right + storeL at index I
+pred arr_jc      i:cert, i:name, o:cert.              % R↑: imp-right (bind local rule hypothesis)
+pred decideL_je  i:cert, o:cert, o:name.              % Decide left on rule N
+pred decideR_je  i:cert, o:cert.                      % Decide right on positive goal
+pred all_je      i:cert, o:cert, i:ty, o:index.       % L↓: all-left + initialR at index I
+pred arr_je      i:cert, o:cert, o:cert.              % L↓: imp-left (premise cert, continuation cert)
+pred releaseL_je i:cert, o:cert.                      % L↓ -> L↑: release left focus on positive conclusion
+pred some_jc     i:cert, i:tm, i:ty, o:index, o:cert. % L↑: ex-left + storeL at index I
+pred true_jc     i:cert, o:cert.                      % L↑: tt-left
+pred some_je     i:cert, o:cert, i:ty, o:index.       % R↓: ex-right + initialR at index I
+pred true_je     i:cert.                              % R↓: tt-right
 
-% 2. Neutral (Decide): apply a rule bipole on the left, or close the goal on the right
-pred solve i:eq_ctx, i:pf, i:fm.
-solve E (apply N Xs Ps P) G :- known N F, apply_rule E F Xs Ps P G.
-solve E (done Ws) G         :- witness E Ws G.
+% Sequents
+kind rhs, seq type.
+type unk, str fm -> rhs.
+type async    list fm -> rhs -> seq.   % asynchronous phase (left list, right unk/str)
+type syncL    fm -> fm -> seq.         % left focus (focused rule, stored goal)
+type syncR    fm -> seq.               % right focus (positive goal)
 
-% 3. Left focus (L↓) + Left async (L↑): match root, prove premises, unpack conclusion
-pred apply_rule i:eq_ctx, i:fm, i:list tm, i:list pf, i:pf, i:fm.
-apply_rule E (all T F) [X|Xs] Ps     P          G :- of_ty E X T, apply_rule E (F X) Xs Ps P G.
-apply_rule E (imp N F) []     [Q|Qs] P          G :- prove E Q N, apply_rule E F [] Qs P G.
-apply_rule E (ex T F)  []     []     (unpack P) G :- pi x\ assume E x T (d\ apply_rule d (F x) [] [] (P x) G).
-apply_rule E tt        []     []     P          G :- solve E P G.
+pred check i:eq_ctx, i:cert, i:seq.
 
-% 4. Right focus (R↓): supply witnesses for the positive goal
-pred witness i:eq_ctx, i:list tm, i:fm.
-witness E [X|Xs] (ex T F) :- of_ty E X T, witness E Xs (F X).
-witness _ []     tt.
+% Right asynchronous (R↑)
+check E C (async [] (unk (all T F))) :-
+  pi x\ sigma I C1\ all_jc C x T I C1, assume E I x T (d\ check d C1 (async [] (unk (F x)))).
+check E C (async [] (unk (imp N F))) :-
+  pi n\ known n N => (sigma C1\ arr_jc C n C1, check E C1 (async [] (unk F))).
+check E C (async [] (unk (ex T F))) :- check E C (async [] (str (ex T F))).
+check E C (async [] (unk tt))       :- check E C (async [] (str tt)).
+
+% Decide
+check E C (async [] (str G)) :- decideL_je C C1 N, known N F, check E C1 (syncL F G).
+check E C (async [] (str G)) :- decideR_je C C1, check E C1 (syncR G).
+
+% Left synchronous (L↓)
+check E C (syncL (all T F) G) :- all_je C C1 T I, initialR E I X T, check E C1 (syncL (F X) G).
+check E C (syncL (imp N F) G) :- arr_je C Cprem C1, check E Cprem (async [] (unk N)), check E C1 (syncL F G).
+check E C (syncL (ex T F)  G) :- releaseL_je C C1, check E C1 (async [ex T F] (str G)).
+check E C (syncL tt        G) :- releaseL_je C C1, check E C1 (async [tt] (str G)).
+
+% Left asynchronous (L↑)
+check E C (async [ex T F] (str G)) :-
+  pi x\ sigma I C1\ some_jc C x T I C1, assume E I x T (d\ check d C1 (async [F x] (str G))).
+check E C (async [tt] (str G)) :- true_jc C C1, check E C1 (async [] (str G)).
+
+% Right synchronous (R↓)
+check E C (syncR (ex T F)) :- some_je C C1 T I, initialR E I X T, check E C1 (syncR (F X)).
+check _ C (syncR tt)       :- true_je C.
 
 % well-formed statements
 pred wfdeps i:list tm, i:list string.
 wfdeps [] [].
-wfdeps [X|Xs] [D|Ds] :- of X (s D _), wfdeps Xs Ds.
+wfdeps [X|Xs] [D|Ds] :- storage _ X (s D _), wfdeps Xs Ds.
 
 pred wf_ty i:eq_ctx, i:ty.
-wf_ty E (eq A B) :- of B T, of_ty E A T.
+wf_ty E (eq A B) :- storage _ B (s N Ys), storage _ A (s N Xs), equals E Xs Ys.
 wf_ty _ (s N Xs) :- sort N Ds, wfdeps Xs Ds.
 
 pred wf_concl i:eq_ctx, i:fm. % A positive conclusion layer
-wf_concl E (ex T F)  :- wf_ty E T, pi x\ assume E x T (d\ wf_concl d (F x)).
+wf_concl E (ex T F)  :- wf_ty E T, pi x\ assume E no_idx x T (d\ wf_concl d (F x)).
 wf_concl _ tt.
 
 pred wf_fo i:eq_ctx, i:fm. % First order rule / premise / theorem
-wf_fo E (all T F) :- wf_ty E T, pi x\ assume E x T (d\ wf_fo d (F x)).
+wf_fo E (all T F) :- wf_ty E T, pi x\ assume E no_idx x T (d\ wf_fo d (F x)).
 wf_fo E F :- wf_concl E F.
 
 pred wf_so i:eq_ctx, i:fm. % Second order rule
-wf_so E (all T F) :- wf_ty E T, pi x\ assume E x T (d\ wf_so d (F x)).
+wf_so E (all T F) :- wf_ty E T, pi x\ assume E no_idx x T (d\ wf_so d (F x)).
 wf_so E F :- wf_prems E F.
 
 pred wf_prems i:eq_ctx, i:fm. % disallow implication nesting to the left
 wf_prems E (imp N F) :- wf_fo E N, wf_prems E F.
 wf_prems E F :-  wf_concl E F.
 
-pred wf_thm i:eq_ctx, i:fm.
-:if "SECOND" wf_thm E F :- wf_so E F.
-wf_thm E F :- wf_fo E F.
-
 % scripts, from the initial state E
 pred script i:eq_ctx, i:list item.
 script _ [].
 script E [axiom N F|L] :- wf_so E F, known N F => script E L.
-script E [thm N F P|L] :- wf_thm E F, prove E P F, known N F => script E L.
+script E [thm N F C|L] :- wf_so E F, check E C (async [] (unk F)), known N F => script E L.
 script E [def N F|L]   :- wf_so E F,
   known N F => (pi I R\ known (inv N I) R :- elim F I R) => script E L.
 

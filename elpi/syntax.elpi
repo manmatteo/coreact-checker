@@ -1,5 +1,5 @@
-% The format shared by all kernels: signatures, statements, proofs, scripts.
-kind tm, ty, fm, pf, item, name type.
+% The format shared by all kernels: signatures, statements, certificates, scripts.
+kind tm, ty, fm, cert, index, item, name type.
 
 % signature: the sort of each dependency
 pred sort o:string, o:list string.
@@ -15,16 +15,9 @@ type imp   fm -> fm -> fm.                % premise -> F
 type ex    ty -> (tm -> fm) -> fm.        % exists x:T, F
 type tt    fm.
 
-% proofs
-type intro      (tm -> pf) -> pf.              % bind an eigenvariable
-type unpack     (tm -> pf) -> pf.              % bind an existential assumption
-type apply      name -> list tm -> list pf -> pf -> pf.  % apply a rule, then continue
-type done       list tm -> pf.                 % reach the goal, with witnesses
-type intro_rule (name -> pf) -> pf.            % bind a premise (only with -D SECOND)
-
 % scripts; def is an introduction rule whose eliminations are (inv N 0), (inv N 1), ...
 type axiom name -> fm -> item.
-type thm   name -> fm -> pf -> item.
+type thm   name -> fm -> cert -> item.
 type def   name -> fm -> item.
 type inv   name -> int -> name.
 pred development o:list item.
