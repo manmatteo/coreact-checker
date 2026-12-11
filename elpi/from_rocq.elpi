@@ -1,0 +1,232 @@
+% Named-binder statements and legacy Rocq proof script parser/elaborator
+% (for archives whose rules carry rocqProof instead of proofTrace).
+accumulate syntax.
+accumulate fpc_pf.
+
+type named string -> name.                   % a rule, by its name in Rocq
+typeabbrev env (list (pair string tm)).      % the artefacts or names in scope
+
+% -- statements, by names: those of the drawings (the ids of their
+% artefacts) and those of the Rocq scripts. A binder binds a name to a sort
+% applied to names, or to an equation between names
+kind quant, rfm, rty type.
+type q.all, q.ex quant.
+type r.q quant -> string -> rty -> rfm -> rfm.
+type r.imp rfm -> rfm -> rfm.
+type r.tt rfm.
+type r.s string -> list string -> rty.
+type r.eq string -> string -> rty.
+typeabbrev binder (pair string rty).
+
+pred wrap i:quant, i:list binder, i:rfm, o:rfm.
+wrap _ [] F F.
+wrap Q [pr N T|Bs] G (r.q Q N T F) :- wrap Q Bs G F.
+
+% [elab E S F] F is the statement S, its names being bound in E (innermost
+% first). When F is given, the arguments of a sort may come in any order: in
+% the statement of a drawing they are in the order of their keys, in Rocq in
+% that of the workbench, which the archive does not keep (a JSON object has no
+% order). Proofs do not depend on it: their terms have names, not types
+pred elab i:env, i:rfm, o:fm.
+elab E (r.q Q N T F) G :-
+  quant Q T1 F1 G, elab_ty E T T1, pi x\ sigma E1\ name_bind N T x E E1, elab E1 F (F1 x).
+elab E (r.imp A B) (imp A1 B1) :- elab E A A1, elab E B B1.
+elab _ r.tt tt.
+
+pred quant i:quant, o:ty, o:(tm -> fm), o:fm.
+quant q.all T F (all T F).
+quant q.ex T F (ex T F).
+
+pred elab_ty i:env, i:rty, o:ty.
+elab_ty E (r.s N Ns) (s N Xs) :- std.map Ns (n\ x\ std.lookup! E n x) Ys, std.once (same_args Ys Xs).
+elab_ty E (r.eq A B) (eq X Y) :- std.lookup! E A X, std.lookup! E B Y.
+
+pred same_args i:list tm, o:list tm.         % Xs is Ys in some order (Ys first)
+same_args [] [].
+same_args [Y|Ys] Xs :- take Y Xs Xs1, same_args Ys Xs1.
+pred take i:tm, o:list tm, o:list tm.        % Xs without one Y
+take Y [Y|Xs] Xs.
+take Y [X|Xs] [X|Xs1] :- take Y Xs Xs1.
+
+pred name_bind i:string, i:rty, i:tm, i:env, o:env. % an equation is substituted away
+name_bind N (r.s _ _) X E [pr N X|E].
+name_bind _ (r.eq _ _) _ E E.
+
+% [ident S I] I is the identifier of Rocq for S, as in sanitizeIdent: a
+% character (an UTF-16 unit of it) is _ unless in A-Za-z0-9_', and x comes
+% before a leading digit or _. (Not done: an x before a keyword, which a
+% name ending in _rule never is)
+pred ident i:string, o:string.
+ident S I :-
+  C is "[" ^ chr 128 ^ "-" ^ chr 191 ^ "]*",
+  rex.replace {calc ("[" ^ chr 240 ^ "-" ^ chr 247 ^ "]" ^ C)} "__" S S1,
+  rex.replace {calc ("[" ^ chr 192 ^ "-" ^ chr 239 ^ "]" ^ C)} "_" S1 S2,
+  rex.replace "[^A-Za-z0-9_']" "_" S2 S3,
+  ident_x S3 I.
+pred ident_x i:string, o:string.
+ident_x S I :- rex.match "^[0-9_]" S, I is "x" ^ S.
+ident_x S S :- not (rex.match "^[0-9_]" S).
+
+% [rocq_rule_name N P R] R is the name in Rocq of the rule of drawing N:
+% that of the Lemma of its rocqProof P, else as the workbench names it
+pred rocq_rule_name i:string, i:string, o:string.
+rocq_rule_name _ P R :- tokens P ["Lemma", R|_], !.
+rocq_rule_name N _ R :- ident N I, R is I ^ "_rule".
+
+% [decode_rocq I F P Res] parses and elaborates the rocqProof P of rule I : F
+kind rocq_res type.
+type rocq.none rocq_res.
+type rocq.ok   cert -> rocq_res.
+type rocq.err  string -> rocq_res.
+
+pred decode_rocq i:string, i:fm, i:string, o:rocq_res.
+decode_rocq I F P Res :-
+  tokens P Ts, decode_rocq_tokens I F Ts Res.
+
+pred decode_rocq_tokens i:string, i:fm, i:list string, o:rocq_res.
+decode_rocq_tokens _ _ [] rocq.none :- !.
+decode_rocq_tokens _ _ Ts (rocq.err "its proof is admitted") :-
+  std.rev Ts [".", "Admitted"|_], !.
+decode_rocq_tokens I F Ts Res :-
+  if (std.once (parse.script I S T Ts []))
+     (if (std.once (elab [] S F))
+         (proof S T P U,
+          if (var U)
+             (Res = rocq.ok (pf.cert P))
+             (out_of_scope U M, Res = rocq.err M))
+         (Res = rocq.err "the statement of its rocqProof is not the one of its drawing"))
+     (Res = rocq.err "cannot read its rocqProof").
+
+pred out_of_scope i:pair string string, o:string.
+out_of_scope (pr X W) M :- M is "its rocqProof uses " ^ X ^ " where it is not in scope: " ^ W.
+
+% -- Rocq scripts, as the workbench records them
+% Tokens: identifiers, and the punctuation below, which comes apart
+pred tokens i:string, o:list string.
+tokens S Ts :-
+  rex.replace "\\(->\\|[(){},:;=.@]\\|Σ\\)" " \\1 " S S1, rex.split "[ \t\n\r]+" S1 Ts.
+
+pred punct i:string.
+punct T :- std.mem! ["(", ")", "{", "}", ",", ":", ";", "=", ".", "@", "->", "Σ"] T.
+pred id i:string.
+id T :- not (punct T).
+pred word i:string.                         % an identifier that is not a keyword
+word T :- id T, not (std.mem! ["forall", "ltac", "True"] T).
+
+pred parse.script o:string, o:rfm, o:list tac, i:list string, o:list string.
+parse.script R F T ["Lemma", R, ":"|S] S' :- parse.neg F S ["."|S1], parse.body T S1 ["Qed", "."|S'].
+
+pred parse.neg o:rfm, i:list string, o:list string.
+parse.neg F ["forall"|S] S' :- parse.binders Bs S [","|S1], parse.neg G S1 S', wrap q.all Bs G F.
+parse.neg F ["ltac", ":", "(", "subst_all_in", "("|S] S' :- parse.neg F S [")", ")"|S'].
+parse.neg F ["("|S] S' :- parse.neg A S [")"|S1], parse.arrow A S1 F S'.
+parse.neg F S S' :- parse.pos F S S'.
+
+pred parse.arrow i:rfm, i:list string, o:rfm, o:list string.
+parse.arrow A ["->"|S] (r.imp A B) S' :- parse.neg B S S'.
+parse.arrow A S A S :- not (S = ["->"|_]).
+
+pred parse.pos o:rfm, i:list string, o:list string.
+parse.pos F ["Σ"|S] S' :- parse.binders Bs S [","|S1], parse.pos G S1 S', wrap q.ex Bs G F.
+parse.pos F ["ltac", ":", "(", "subst_all_in", "("|S] S' :- parse.pos F S [")", ")"|S'].
+parse.pos r.tt ["True"|S] S.
+parse.pos (r.q q.ex "_" T r.tt) S S' :- parse.ty T S S'.
+
+pred parse.ty o:rty, i:list string, o:list string.
+parse.ty (r.eq A B) [A, "=", B|S] S :- id A, id B.
+parse.ty (r.s N As) [N|S] S' :- word N, parse.ids As S S', not (S' = ["="|_]).
+
+pred parse.ids o:list string, i:list string, o:list string. % as many as there are
+parse.ids [I|Is] [I|S] S' :- id I, parse.ids Is S S'.
+parse.ids [] [] [].
+parse.ids [] [T|S] [T|S] :- punct T.
+
+pred parse.binders o:list binder, i:list string, o:list string.
+parse.binders Bs ["("|S] S' :-
+  parse.ids [N|Ns] S [":"|S1], parse.ty T S1 [")"|S2], std.map [N|Ns] (n\ b\ b = pr n T) B1,
+  parse.binders B2 S2 S', std.append B1 B2 Bs.
+parse.binders [] S S :- not (S = ["("|_]).
+
+% Tactics. A proof is a list of them that ends with exact; intros_sigma
+% (which introduces the universal binders of the goal) is implicit
+kind tac type.
+type tac.premise string -> rfm -> list tac -> tac.            % assert (H : F). { ... }
+type tac.set string -> string -> tac.                         % set (X := Y : T).
+type tac.rename string -> string -> tac.                      % rename X into Y.
+type tac.use string -> list string -> list string -> tac.     % a rule, its arguments, the names of its conclusion
+type tac.exact list string -> tac.                            % the witnesses of the goal
+
+pred parse.body o:list tac, i:list string, o:list string.
+parse.body Ts ["intros_sigma", "(", ")", "."|S] S' :- parse.body Ts S S'.
+parse.body [tac.exact Ws] ["exact"|S] S' :- parse.exact Ws S ["."|S'].
+parse.body [T|Ts] S S' :- parse.tac T S S1, parse.body Ts S1 S'.
+
+pred parse.tac o:tac, i:list string, o:list string.
+parse.tac (tac.premise H F T) ["assert", "(", H, ":"|S] S' :-
+  parse.neg F S [")", ".", "{"|S1], parse.body T S1 ["}"|S'].
+parse.tac (tac.set X Y) ["set", "(", X, ":", "=", Y, ":"|S] S' :- parse.ty _ S [")", "."|S'].
+parse.tac (tac.rename X Y) ["rename", X, "into", Y, "."|S] S.
+parse.tac (tac.use R As Ns) ["destruct_sigma", "(", "@", R|S] S' :-
+  parse.ids As S [")", "as"|S1], parse.ids Ns S1 ["."|S'].
+parse.tac (tac.use R As Ns) ["assert", "(", X, ":", "=", "@", R|S] S' :-
+  parse.ids As S [")", ";", "destruct_sigma", X, "as"|S1], parse.ids Ns S1 ["."|S'].
+parse.tac (tac.use R As []) ["assert", "(", _, ":", "=", "@", R|S] S' :- parse.ids As S [")", "."|S'].
+
+pred parse.exact o:list string, i:list string, o:list string.
+parse.exact Ws ["("|S] S' :- parse.tuple Ws S [")"|S'].
+parse.exact [W] [W|S] S :- id W.
+
+pred parse.tuple o:list string, i:list string, o:list string.
+parse.tuple [W|Ws] [W, ","|S] S' :- id W, parse.tuple Ws S S'.
+parse.tuple [W] [W|S] S :- id W, not (S = [","|_]).
+
+% -- proofs
+pred binders_of i:rfm, o:list string.        % what intros_sigma introduces
+binders_of (r.q q.all N (r.s _ _) F) [N|Ns] :- binders_of F Ns.
+binders_of (r.q q.all _ (r.eq _ _) F) ["_"|Ns] :- binders_of F Ns.
+binders_of (r.q q.ex _ _ _) [].
+binders_of (r.imp _ _) [].
+binders_of r.tt [].
+
+% [proof F T P U] P is the proof T of F. If T uses a name out of scope, U is
+% the first one, with the tactic that uses it; else U stays a variable
+pred proof i:rfm, i:list tac, o:pf, o:pair string string.
+proof F T P U :- binders_of F Ns, names intro Ns [] (e\ body e [] U T) P.
+
+% [names C Ns E K P] P binds the names Ns with C (intro or unpack), then is
+% what K gives in the scope E extended with them
+pred names i:((tm -> pf) -> pf), i:list string, i:env, i:(pred i:env, o:pf), o:pf.
+names _ [] E K P :- K E P.
+names C [N|Ns] E K Q :- Q = C P, pi x\ names C Ns [pr N x|E] K (P x).
+
+% [in_scope E X W U V] V is what the name X stands for in E. If X is not in
+% scope, the proof goes on (V is left unknown), and U is X with the tactic W
+% that uses it, unless U already is an earlier name
+pred in_scope i:env, i:string, i:string, o:pair string string, o:tm.
+in_scope E X _ _ V :- std.lookup! E X V.
+in_scope E X W U _ :- not (std.lookup! E X _), std.once (U = pr X W ; true).
+
+% [body E H U T P] P is the proof T, with the names E of terms and H of
+% premises, U as in proof. The arguments of a rule are premises, and terms
+% (eq_refl is refl)
+pred body i:env, i:list (pair string pf), o:pair string string, i:list tac, o:pf.
+body E H U [tac.premise N F T|Ts] P :-
+  binders_of F Ns, names intro Ns E (e\ body e H U T) Q, body E [pr N Q|H] U Ts P.
+body E H U [tac.set X Y|Ts] P :-
+  in_scope E Y {calc ("set (" ^ X ^ " := " ^ Y ^ ")")} U V, body [pr X V|E] H U Ts P.
+body E H U [tac.rename X Y|Ts] P :-
+  in_scope E X {calc ("rename " ^ X ^ " into " ^ Y)} U V, body [pr Y V|E] H U Ts P.
+body E H U [tac.use R As Ns|Ts] (apply (named R) Xs Qs P) :-
+  W is "@" ^ R ^ " " ^ {std.string.concat " " As},
+  std.map-filter As (std.lookup! H) Qs, std.map-filter As (term_arg E H W U) Xs,
+  names unpack Ns E (e\ body e H U Ts) P.
+body _ _ _ [tac.exact ["I"]] (done []).
+body E _ U [tac.exact Ws] (done Xs) :- not (Ws = ["I"]),
+  W is "exact (" ^ {std.string.concat ", " Ws} ^ ")", std.map Ws (term_of E W U) Xs.
+
+pred term_arg i:env, i:list (pair string pf), i:string, o:pair string string, i:string, o:tm.
+term_arg E H W U N X :- not (std.lookup! H N _), term_of E W U N X.
+
+pred term_of i:env, i:string, o:pair string string, i:string, o:tm.  % the name N, in the tactic W
+term_of _ _ _ "eq_refl" refl.
+term_of E W U N X :- not (N = "eq_refl"), in_scope E N W U X.

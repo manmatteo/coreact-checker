@@ -66,14 +66,14 @@
             elpi -test tests/mono.elpi
             elpi -test tests/neg.elpi
             elpi -exec check_json elpi/checker.elpi -- tests/joy_of_cats.hrx
-            elpi -exec check_json elpi/checker.elpi -- tests/monocomp.hrx
+            elpi -exec check_json elpi/checker.elpi -- tests/default.hrx
             sed 's/exact isMono_4\./exact isMono_2./' tests/joy_of_cats.hrx > $TMPDIR/broken.hrx
             if elpi -exec check_json elpi/checker.elpi -- $TMPDIR/broken.hrx cut; then exit 1; fi
             sed 's/exact isMono_4\./exact nowhere./' tests/joy_of_cats.hrx > $TMPDIR/unbound.hrx
             if elpi -exec check_json elpi/checker.elpi -- $TMPDIR/unbound.hrx cut > $TMPDIR/out 2>&1; then exit 1; fi
             grep -q 'uses nowhere where it is not in scope: exact (nowhere)' $TMPDIR/out
             grep -q ': 2 of its .* rules do not check' $TMPDIR/out
-            sed 's/"art_9": "a1"/"art_9": "art_7"/' tests/monocomp.hrx > $TMPDIR/bad_trace.hrx
+            sed 's/"art_9": "a1"/"art_9": "art_7"/' tests/default.hrx > $TMPDIR/bad_trace.hrx
             if elpi -exec check_json elpi/checker.elpi -- $TMPDIR/bad_trace.hrx cut part; then exit 1; fi
             touch $out
           '';
