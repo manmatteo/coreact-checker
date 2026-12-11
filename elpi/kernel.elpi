@@ -71,13 +71,14 @@ check E C (syncR (ex T F)) :- some_je C C1 T I, initialR E I X T, check E C1 (sy
 check _ C (syncR tt)       :- true_je C.
 
 % well-formed statements
-pred wfdeps i:list tm, i:list string.
-wfdeps [] [].
-wfdeps [X|Xs] [D|Ds] :- storage _ X (s D _), wfdeps Xs Ds.
+pred check_deps i:eq_ctx, i:list sort_dep.
+check_deps _ [].
+check_deps E [has X M Ds|Cs] :- storage _ X (s M Ds), check_deps E Cs.
+check_deps E [eqd A B|Cs]    :- equal E A B, check_deps E Cs.
 
 pred wf_ty i:eq_ctx, i:ty.
 wf_ty E (eq A B) :- storage _ B (s N Ys), storage _ A (s N Xs), equals E Xs Ys.
-wf_ty _ (s N Xs) :- sort N Ds, wfdeps Xs Ds.
+wf_ty E (s N Xs) :- sort N Xs _ Cs, check_deps E Cs.
 
 pred wf_concl i:eq_ctx, i:fm. % A positive conclusion layer
 wf_concl E (ex T F)  :- wf_ty E T, pi x\ assume E no_idx x T (d\ wf_concl d (F x)).

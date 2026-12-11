@@ -1,8 +1,11 @@
 % The format shared by all kernels: signatures, statements, certificates, scripts.
-kind tm, ty, fm, cert, index, item, name type.
+kind tm, ty, fm, cert, index, item, name, sort_dep type.
 
-% signature: the sort of each dependency
-pred sort o:string, o:list string.
+% signature: for each sort applied to its direct dependencies Xs, the implicit
+% (transitive) telescope arguments Impls and dependency constraints Cs
+type has tm -> string -> list tm -> sort_dep.   % X has sort N with dependencies Ds
+type eqd tm -> tm -> sort_dep.                  % A = B obligation
+pred sort i:string, i:list tm, o:list tm, o:list sort_dep.
 
 % types
 type s     string -> list tm -> ty.       % a sort applied to its dependencies

@@ -21,13 +21,13 @@ type row.unread item -> string -> row. % a rule whose proof cannot be read: why;
                                        % rules after it know it as this axiom
 type row.not-rule string -> row.       % not a rule: why
 
-% [read_archive File T Sig L] Sig is the signature of the archive File, of
-% text T, and L what its rules are, with the names of their drawings
-pred read_archive i:string, i:string, o:list sortdecl, o:list (pair string row).
-read_archive File T Sig L :-
+% [read_archive File T Tpls L] Tpls are the compiled sort templates of the
+% archive File (of text T), and L what its rules are, with their drawing names
+pred read_archive i:string, i:string, o:list (pair string sort_tpl), o:list (pair string row).
+read_archive File T Tpls L :-
   read_hrx File T Ss, section File Ss "sorts.json" S, section File Ss "drawings.json" D,
   must (json.from_string S (json.list JSs) ok) {msg File "sorts.json is not a list"},
-  decode_sorts File [] JSs Sig,
+  decode_sorts File [] JSs Sig Tpls,
   must (json.from_string D JD ok, json.lookup JD "drawings" (json.list JDs))
     {msg File "drawings.json has no list of drawings"},
   (signature Sig => (std.map JDs decode Dws, std.filter Dws is_rule Rs, rule_rows [] Rs L)).
@@ -61,29 +61,148 @@ section File Ss P B :-
 % -- signature
 % The sorts of sorts.json, in its order, which is the order of their
 % declaration (that is the order of the binders of a layer): the workbench
-% writes a sort after the ones it depends on. Each has its position, and its
-% dependencies (key, sort) in the order of their keys, as elpi-json sorts
-% them: the arguments of a sort are in this order (see elab)
-kind sortdecl type.
-type sortdecl string -> int -> list (pair string string) -> sortdecl.
-pred signature o:list sortdecl.
+% writes a sort after the ones it depends on. Each has its position, its
+% dependencies (key, sort) in the order of their keys (as elpi-json sorts
+% them), and its dependency equations (own + inherited from dependency sorts).
+typeabbrev dep_path (list string).
+typeabbrev dep_eq   (pair dep_path dep_path).
 
-pred decode_sorts i:string, i:list string, i:list json, o:list sortdecl.   % after the sorts Done
-decode_sorts _ _ [] [].
-decode_sorts F Done [J|Js] [sortdecl N I KDs|Sig] :-
+kind sortdecl, sort_tpl type.
+type sortdecl string -> int -> list (pair string string) -> list dep_eq -> sortdecl.
+type st.arg   (tm -> sort_tpl) -> sort_tpl.
+type st.impl  (tm -> sort_tpl) -> sort_tpl.
+type st.end   list tm -> list sort_dep -> sort_tpl.
+pred signature      o:list sortdecl.
+pred sort_templates o:list (pair string sort_tpl).
+
+sort N Xs Impls Cs :- sort_templates Tpls, std.lookup! Tpls N Tpl, inst_tpl Tpl Xs Impls Cs.
+
+pred inst_tpl i:sort_tpl, i:list tm, o:list tm, o:list sort_dep.
+inst_tpl (st.arg F)  [X|Xs] Impls Cs :- inst_tpl (F X) Xs Impls Cs.
+inst_tpl (st.impl F) []     Impls Cs :- inst_tpl (F _) [] Impls Cs.
+inst_tpl (st.end Impls Cs) [] Impls Cs.
+
+pred decode_sorts i:string, i:list sortdecl, i:list json, o:list sortdecl, o:list (pair string sort_tpl).
+decode_sorts _ _ [] [] [].
+decode_sorts F Prev [J|Js] [Decl|Sig] [pr N Tpl|Tpls] :-
   must (json.lookup J "name" (json.string N), json.lookup J "deps" (json.assoc KJs), std.map KJs dep KDs)
     {msg F "sorts.json: a sort without a name or deps"},
-  must (std.forall KDs (kd\ sigma S\ snd kd S, std.mem! Done S))
+  must (std.forall KDs (kd\ sigma S\ snd kd S, lookup_sort Prev S _ _))
     {msg F {calc ("sorts.json: " ^ N ^ " depends on a sort not declared before it")}},
-  std.length Done I, decode_sorts F [N|Done] Js Sig.
+  decode_sort_eq_strs J EqStrs,
+  must (parse_sort_eqs Prev KDs EqStrs OwnEqs)
+    {msg F {calc ("sorts.json: invalid equation in sort " ^ N)}},
+  inherit_eqs Prev KDs InheritedEqs,
+  std.append OwnEqs InheritedEqs AllEqs,
+  std.length Prev I,
+  Decl = sortdecl N I KDs AllEqs,
+  compile_sort Prev KDs AllEqs Tpl,
+  decode_sorts F [Decl|Prev] Js Sig Tpls.
 
 pred dep i:pair string json, o:pair string string.  % a key and its string
 dep (pr K (json.string S)) (pr K S).
 
-pred declared i:string, o:int, o:list (pair string string).   % a sort: its position and dependencies
-declared N I KDs :- signature L, std.mem L (sortdecl N I KDs).
+pred lookup_sort i:list sortdecl, i:string, o:list (pair string string), o:list dep_eq.
+lookup_sort [sortdecl N _ KDs Eqs|_] N KDs Eqs :- !.
+lookup_sort [_|Rest] N KDs Eqs :- lookup_sort Rest N KDs Eqs.
 
-sort N Ds :- declared N _ KDs, std.map KDs snd Ds.
+pred declared i:string, o:int, o:list (pair string string).   % a sort: its position and dependencies
+declared N I KDs :- signature L, std.mem L (sortdecl N I KDs _).
+
+pred decode_sort_eq_strs i:json, o:list string.
+decode_sort_eq_strs J Ss :-
+  json.lookup J "equations" (json.list JEs), !,
+  std.map JEs (j\ s\ j = json.string s) Ss.
+decode_sort_eq_strs _ [].
+
+pred parse_sort_eqs i:list sortdecl, i:list (pair string string), i:list string, o:list dep_eq.
+parse_sort_eqs _ _ [] [].
+parse_sort_eqs Prev KDs [Raw|Rest] Eqs :-
+  rex.replace "^[ \t\n\r]+" "" Raw R1,
+  rex.replace "[ \t\n\r]+$" "" R1 R2,
+  rex.split "[ \t\n\r]*=[ \t\n\r]*" R2 Terms,
+  Terms = [_, _|_],
+  std.map Terms (t\ p\ not (t = ""), rex.split "\\." t p, std.forall p (seg\ not (seg = ""))) Paths,
+  std.map Paths (p\ s\ resolve_path Prev KDs p s) Sorts,
+  Sorts = [S0|Ss], std.forall Ss (s\ s = S0),
+  eq_chain Paths E1,
+  parse_sort_eqs Prev KDs Rest E2,
+  std.append E1 E2 Eqs.
+
+pred resolve_path i:list sortdecl, i:list (pair string string), i:dep_path, o:string.
+resolve_path _ KDs [K] S :- std.lookup! KDs K S.
+resolve_path Prev KDs [K, K1|Ks] S :-
+  std.lookup! KDs K S1, lookup_sort Prev S1 KDs1 _, resolve_path Prev KDs1 [K1|Ks] S.
+
+pred eq_chain i:list dep_path, o:list dep_eq.
+eq_chain [A, B|Ps] [pr A B|Es] :- eq_chain [B|Ps] Es.
+eq_chain [_] [].
+
+pred inherit_eqs i:list sortdecl, i:list (pair string string), o:list dep_eq.
+inherit_eqs _ [] [].
+inherit_eqs Prev [pr K S|KDs] Eqs :-
+  lookup_sort Prev S _ SEqs,
+  std.map SEqs (e\ e1\ sigma A B\ e = pr A B, e1 = pr [K|A] [K|B]) E1,
+  inherit_eqs Prev KDs E2,
+  std.append E1 E2 Eqs.
+
+% Compile a sort declaration into a HOAS sort_tpl: each direct dep gets a
+% st.arg binder, each transitive dep path gets a fresh st.impl binder (bound by
+% pure unification against storage), all equations become eqd constraints, and
+% Impls selects one canonical representative per equivalence class in telescope
+% order.
+kind dep_node type.
+type dep_node dep_path -> string -> tm -> dep_node.
+
+pred compile_sort i:list sortdecl, i:list (pair string string), i:list dep_eq, o:sort_tpl.
+compile_sort Prev KDs AllEqs Tpl :-
+  bind_deps KDs [] st.arg (roots\ out1\
+    expand_trees Prev roots (tpaths\ pmap\ has_cs\ out2\
+      build_tpl tpaths pmap has_cs AllEqs out2) out1) Tpl.
+
+pred bind_deps i:list (pair string string), i:dep_path,
+               i:((tm -> sort_tpl) -> sort_tpl),
+               i:(pred i:list dep_node, o:sort_tpl), o:sort_tpl.
+bind_deps [] _ _ Cont Out :- Cont [] Out.
+bind_deps [pr K S|KDs] Prefix Wrap Cont Out :-
+  std.append Prefix [K] Path,
+  Out = Wrap T,
+  pi x\ bind_deps KDs Prefix Wrap (nodes\ out\ Cont [dep_node Path S x|nodes] out) (T x).
+
+pred expand_trees i:list sortdecl, i:list dep_node,
+                  i:(pred i:list dep_path, i:list (pair dep_path tm), i:list sort_dep, o:sort_tpl),
+                  o:sort_tpl.
+expand_trees _ [] Cont Out :- Cont [] [] [] Out.
+expand_trees Prev [dep_node Path S X|Rest] Cont Out :-
+  lookup_sort Prev S ChildKDs _,
+  bind_deps ChildKDs Path st.impl (children\ out1\
+    expand_trees Prev children (sub_paths\ sub_map\ sub_cs\ out2\
+      expand_trees Prev Rest (r_paths\ r_map\ r_cs\ out3\ sigma ChildTms ChildPaths P1 AllPaths M1 C1\
+        std.map children (n\ v\ sigma P0 S0\ n = dep_node P0 S0 v) ChildTms,
+        std.map children (n\ p\ sigma S0 V0\ n = dep_node p S0 V0) ChildPaths,
+        std.append sub_paths ChildPaths P1, std.append P1 r_paths AllPaths,
+        std.append sub_map r_map M1,
+        std.append sub_cs r_cs C1,
+        Cont AllPaths [pr Path X|M1] [has X S ChildTms|C1] out3) out2) out1) Out.
+
+pred build_tpl i:list dep_path, i:list (pair dep_path tm), i:list sort_dep,
+               i:list dep_eq, o:sort_tpl.
+build_tpl TPaths PMap HasCs AllEqs (st.end Impls Cs) :-
+  std.map TPaths (p\ c\ c = [p]) Classes0,
+  std.filter AllEqs (e\ sigma P1 P2\ e = pr P1 P2, P1 = [_, _|_], P2 = [_, _|_]) TransEqs,
+  std.fold TransEqs Classes0 merge_eq Classes,
+  std.map Classes (c\ v\ sigma Rep\ c = [Rep|_], std.lookup! PMap Rep v) Impls,
+  std.map AllEqs (e\ c\ sigma P1 P2 T1 T2\
+    e = pr P1 P2, std.lookup! PMap P1 T1, std.lookup! PMap P2 T2, c = eqd T1 T2) EqCs,
+  std.append HasCs EqCs Cs.
+
+pred merge_eq i:dep_eq, i:list (list dep_path), o:list (list dep_path).
+merge_eq (pr P1 P2) [C|Cs] [C|Cs1] :-
+  not (std.mem! C P1 ; std.mem! C P2), !, merge_eq (pr P1 P2) Cs Cs1.
+merge_eq (pr P1 P2) [C|Cs] [C|Cs] :- std.mem! C P1, std.mem! C P2, !.
+merge_eq (pr P1 P2) [C|Cs] [M|Rest] :-
+  std.partition Cs (c\ std.mem! c P1 ; std.mem! c P2) [C2] Rest,
+  std.append C C2 M.
 
 % -- drawings, as the JSON file has them
 kind layer, art, drawing type.

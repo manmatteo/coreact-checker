@@ -1,6 +1,8 @@
 % Signature used by the hand-written examples.
 accumulate "../elpi/checker".
-sort "Vertex"   [].
-sort "Edge"     ["Vertex", "Vertex"].
-sort "Triangle" ["Edge", "Edge", "Edge"].
-sort "isMono"   ["Edge"].
+sort "Vertex"   []        []        [].
+sort "Edge"     [A, B]    []        [has A "Vertex" [], has B "Vertex" []].
+sort "Triangle" [F, G, H] [A1, B1, C1]
+  [has F "Edge" [A1, B1], has G "Edge" [B2, C1], has H "Edge" [A2, C2],
+   eqd A1 A2, eqd B1 B2, eqd C1 C2].
+sort "isMono"   [F]       [A, B]    [has F "Edge" [A, B]].

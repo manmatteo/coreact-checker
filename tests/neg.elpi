@@ -39,6 +39,8 @@ tests E :-
  bad E "hole as witness" (all @v a\ all @v b\ all (@e a b) f\ ex (@e b a) _\ tt) (intro a\ intro b\ intro f\ done [_]),
  bad E "ill-formed: vertex = edge" (all @v a\ all (@e a a) f\ all (eq a f) _\ tt) (intro a\ intro f\ intro _\ done []),
  bad E "ill-formed: equality across types" (all @v a\ all @v b\ all (@e a b) f\ all (@e b a) g\ all (eq f g) _\ tt) (intro a\ intro b\ intro f\ intro g\ intro _\ done []),
+ bad E "ill-formed: disconnected triangle" (all @v a\ all @v b\ all @v c\ all @v d\ all (@e a b) f\ all (@e c d) g\ all (@e a d) h\ all (@t f g h) _\ tt) (intro a\ intro b\ intro c\ intro d\ intro f\ intro g\ intro h\ intro _\ done []),
+ good E "triangle well-formed up to equality" (all @v a\ all @v b\ all @v c\ all @v d\ all (eq b c) _\ all (@e a b) f\ all (@e c d) g\ all (@e a d) h\ all (@t f g h) _\ tt) (intro a\ intro b\ intro c\ intro d\ intro _\ intro f\ intro g\ intro h\ intro _\ done []),
  good E "transport along equalities" (all @v a\ all @v b\ all @v c\ all (@e a b) f\ all (eq a c) _\ all (eq c b) _\ ex (@e b a) _\ tt) (intro a\ intro b\ intro c\ intro f\ intro _\ intro _\ done [f]),
  bad E "dropped premise" (all @v a\ all @v b\ all (@e a b) m\ ex (@m m) _\ tt) (intro a\ intro b\ intro m\ apply addmono [a,b,m] [] (unpack r\ done [r])),
  good E "second-order theorem"

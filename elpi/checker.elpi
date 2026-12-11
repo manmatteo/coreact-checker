@@ -32,7 +32,7 @@ read_all C S :- input C 1048576 S0, (eof C, S = S0 ; not (eof C), read_all C S1,
 % browser. (Not with open_string: it writes the text to a temporary file, and
 % Elpi in WebAssembly has no files in a browser)
 pred check_text i:string, i:string, i:list string.
-check_text Name T Bs :- read_archive Name T Sig Rs, (signature Sig => report_on Name Bs Rs).
+check_text Name T Bs :- read_archive Name T Tpls Rs, (sort_templates Tpls => report_on Name Bs Rs).
 
 % [report_on Name Bs Rs] says what each rule of Rs is, then sums up (Name:
 % what Rs is); it stops with an error if a rule does not check
